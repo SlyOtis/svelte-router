@@ -108,13 +108,10 @@
   });
 </script>
 
-{#if debouncedLoading}
-    {#if showLoading && children}
-        {@render children()}
-    {:else if StableComp}
-        <StableComp {...activeProps}></StableComp>
-    {/if}
-{:else if StableComp}
+{#if debouncedLoading && showLoading && children}
+    {@render children()}
+{/if}
+{#if StableComp}
     {#key routeKey}
         <StableComp {...activeProps}></StableComp>
     {/key}
