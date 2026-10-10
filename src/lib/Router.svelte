@@ -65,10 +65,13 @@
   const routeName = $derived.by(() => {
     return $fallbackComponent.name || $resolvedComponent.name || '';
   });
-  const routeKey = $derived.by(() => {
+  let routeKey = $state('');
+
+  $effect(() => {
+    if (isCompLoading) return;
     const name = $fallbackComponent.name || $resolvedComponent.name || '';
     const search = $resolveStore?.search || '';
-    return search ? `${name}-${search}` : name;
+    routeKey = search ? `${name}-${search}` : name;
   });
 
   let StableComp = $state<any>(null);
