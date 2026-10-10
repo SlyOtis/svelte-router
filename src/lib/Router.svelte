@@ -66,23 +66,19 @@
     return $fallbackComponent.name || $resolvedComponent.name || '';
   });
   let routeKey = $state('');
-
-  $effect(() => {
-    if (isCompLoading) return;
-    const name = $fallbackComponent.name || $resolvedComponent.name || '';
-    const search = $resolveStore?.search || '';
-    routeKey = search ? `${name}-${search}` : name;
-  });
-
   let StableComp = $state<any>(null);
   let currentComponentConstructor = $state<any>(null);
 
   $effect(() => {
     const newComp = $fallbackComponent.component || $resolvedComponent.component;
+    if (isCompLoading) return;
+    const name = $fallbackComponent.name || $resolvedComponent.name || '';
+    const search = $resolveStore?.search || '';
     if (newComp && newComp !== currentComponentConstructor) {
       currentComponentConstructor = newComp;
       StableComp = newComp;
     }
+    routeKey = search ? `${name}-${search}` : name;
   });
 
   let debouncedLoading = $state(true);
