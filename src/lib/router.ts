@@ -1,4 +1,4 @@
-import {match} from "path-to-regexp";
+import {match, compile} from "path-to-regexp";
 import {derived, type Readable, type Writable} from 'svelte/store';
 import type {
   MatchedRoute,
@@ -7,6 +7,7 @@ import type {
   RoutesImpl,
   ResolvedRouteComponent,
   RouteDefinition,
+  RouteTranslations,
   ErroneousRouteStore, ResolvedRouteStore
 } from "./types";
 import {resolvedRoute} from "./store";
@@ -82,6 +83,10 @@ export class Config {
   static routes: RoutesImpl
   static currentPath: string
   static isInitialized: boolean = false
+  static translations: Record<string, RouteTranslations> = {}
+  static canonicalPatterns: Record<string, string> = {}
+  static defaultLocale?: string
+  static locale?: string
 }
 
 function isValidRoutePattern(pattern: string): boolean {
@@ -102,6 +107,26 @@ function validateRoutes(routes: Routes): void {
       throw new Error(`Invalid route pattern: ${pattern}`);
     }
   }
+}
+
+export function expandTranslations(routes: Routes): Routes {
+  const result: Routes = {...routes};
+
+  for (const [pattern, routeDefinition] of Object.entries(routes)) {
+    if (typeof routeDefinition !== 'object' || !routeDefinition.translations) continue;
+
+    Config.translations[pattern] = routeDefinition.translations;
+
+    for (const translated of Object.values(routeDefinition.translations)) {
+      if (translated in result) {
+        throw new Error(`Route translation ${translated} of ${pattern} collides with an existing route`);
+      }
+      Config.canonicalPatterns[translated] = pattern;
+      result[translated] = routeDefinition;
+    }
+  }
+
+  return result;
 }
 
 function convertRoutesToRouteData(routes: Routes, parentRoute?: string): RoutesImpl {
@@ -158,6 +183,102 @@ function appendToConfigRoutes(processedRoutes: RoutesImpl, parentRoute?: string)
   }
 }
 
+function compareRoutePatterns(a: string, b: string): number {
+  if (a.length !== b.length) {
+    return b.length - a.length;
+  }
+
+  const segmentsA = a.split('/').filter(Boolean);
+  const segmentsB = b.split('/').filter(Boolean);
+  if (segmentsA.length !== segmentsB.length) {
+    return segmentsB.length - segmentsA.length;
+  }
+
+  for (let i = 0; i < Math.min(segmentsA.length, segmentsB.length); i++) {
+    const isParamA = segmentsA[i].startsWith(':');
+    const isParamB = segmentsB[i].startsWith(':');
+    if (isParamA !== isParamB) {
+      return isParamA ? 1 : -1;
+    }
+  }
+
+  return 0;
+}
+
+function matchRoutePattern(path: string, routes: Routes | RoutesImpl = Config.routes || {}): {
+  pattern: string;
+  params: RouteParams;
+  remaining: string[];
+} | null {
+  const segments = path.split('/').filter(Boolean);
+  const sortedRouteKeys = Object.keys(routes)
+    .filter(isValidRoutePattern)
+    .sort(compareRoutePatterns);
+
+  for (const pattern of sortedRouteKeys) {
+    const routeSegments = pattern.split('/').filter(Boolean);
+    if (routeSegments.length > segments.length) continue;
+
+    const testPath = routeSegments.length === 0 ? '/' : '/' + segments.slice(0, routeSegments.length).join('/');
+    const result = match(pattern, {decode: decodeURIComponent})(testPath);
+    if (result) {
+      return {pattern, params: result.params as RouteParams, remaining: segments.slice(routeSegments.length)};
+    }
+  }
+
+  return null;
+}
+
+export function pathLocale(path: string, routes?: Routes | RoutesImpl): string | undefined {
+  const matched = matchRoutePattern(new URL(path, window.location.origin).pathname, routes);
+  if (!matched) return undefined;
+
+  const canonical = Config.canonicalPatterns[matched.pattern];
+  if (canonical) {
+    return Object.entries(Config.translations[canonical]).find(([, translated]) => translated === matched.pattern)?.[0];
+  }
+
+  return Config.translations[matched.pattern] ? Config.defaultLocale : undefined;
+}
+
+export function localizePath(path: string, locale: string): string {
+  const url = new URL(path, window.location.origin);
+  const matched = matchRoutePattern(url.pathname);
+  if (!matched) return path;
+
+  const canonical = Config.canonicalPatterns[matched.pattern] || matched.pattern;
+  const translations = Config.translations[canonical];
+  if (!translations) return path;
+
+  const target = translations[locale] || canonical;
+  if (target === matched.pattern) return path;
+
+  const base = compile(target)(matched.params);
+  const remaining = matched.remaining.length ? '/' + matched.remaining.join('/') : '';
+  return (base === '/' && remaining ? remaining : base + remaining) + url.search + url.hash;
+}
+
+export function matchPath(path: string, pattern: string, end: boolean = true): boolean {
+  const pathname = new URL(path, window.location.origin).pathname;
+  const canonical = Config.canonicalPatterns[pattern] || pattern;
+  const patterns = [canonical, ...Object.values(Config.translations[canonical] || {})];
+  return patterns.some((candidate) => !!match(candidate, {decode: decodeURIComponent, end})(pathname));
+}
+
+export function localizeCurrentRoute(locale: string): void {
+  Config.locale = locale;
+  if (!pathLocale(window.location.pathname)) return;
+
+  const current = window.location.pathname + window.location.search + window.location.hash;
+  const target = localizePath(current, locale);
+  if (target === current) return;
+
+  const url = new URL(target, window.location.origin);
+  history.replaceState(history.state, "", target);
+  Config.currentPath = url.pathname;
+  setResolvedRoute(url.pathname, history.state, url.search);
+}
+
 export function resolveRoute(segments: string[], routes: Routes): {
   matched: MatchedRoute | null;
   remaining: string[];
@@ -185,27 +306,7 @@ export function resolveRoute(segments: string[], routes: Routes): {
 
   const sortedRouteKeys = Object.keys(routes)
     .filter(isValidRoutePattern)
-    .sort((a, b) => {
-      if (a.length !== b.length) {
-        return b.length - a.length;
-      }
-
-      const segmentsA = a.split('/').filter(Boolean);
-      const segmentsB = b.split('/').filter(Boolean);
-      if (segmentsA.length !== segmentsB.length) {
-        return segmentsB.length - segmentsA.length;
-      }
-
-      for (let i = 0; i < Math.min(segmentsA.length, segmentsB.length); i++) {
-        const isParamA = segmentsA[i].startsWith(':');
-        const isParamB = segmentsB[i].startsWith(':');
-        if (isParamA !== isParamB) {
-          return isParamA ? 1 : -1;
-        }
-      }
-
-      return 0;
-    });
+    .sort(compareRoutePatterns);
 
   for (const routePath of sortedRouteKeys) {
     const routeSegments = routePath.split('/').filter(Boolean);
@@ -281,12 +382,13 @@ export function initRouter(parentRoute: string | undefined, routes: Routes): voi
       anchor.hasAttribute('data-no-routing')
     ) return;
 
-    const url = new URL(anchor.href);
+    const href = Config.locale ? localizePath(anchor.href, Config.locale) : anchor.href;
+    const url = new URL(href, window.location.origin);
 
     if (url.pathname === window.location.pathname && url.search === window.location.search) {
       if (!url.hash) return;
       e.preventDefault();
-      history.pushState(null, "", anchor.href);
+      history.pushState(null, "", href);
       const id = decodeURIComponent(url.hash.slice(1));
       const target = id ? document.getElementById(id) : null;
       if (target) target.scrollIntoView({ behavior: 'auto', block: 'start' });
@@ -301,7 +403,7 @@ export function initRouter(parentRoute: string | undefined, routes: Routes): voi
     );
 
     setResolvedRoute(url.pathname, null, url.search);
-    history.pushState(null, "", anchor.href);
+    history.pushState(null, "", href);
     requestAnimationFrame(() => window.scrollTo(0, 0));
   });
 }
@@ -477,7 +579,8 @@ export function createErrorHandler(errorStore: Readable<ErroneousRouteStore>, fa
   }, { component: null, props: null, name: '', loading: false, hasRemaining: false } as ResolvedRouteComponent);
 }
 
-export function navigate(path: string, state?: any) {
+export function navigate(target: string, state?: any) {
+  const path = Config.locale ? localizePath(target, Config.locale) : target;
   history.replaceState(
     { ...history.state, scrollX: window.scrollX, scrollY: window.scrollY },
     ""

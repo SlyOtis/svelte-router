@@ -1,11 +1,13 @@
 <script lang="ts">
-  import {onMount, getContext, setContext} from 'svelte';
+  import {onMount, getContext, setContext, untrack} from 'svelte';
   import {writable} from 'svelte/store';
-  import {createRouteResolver, createErrorHandler, initRouter} from './router';
+  import {createRouteResolver, createErrorHandler, initRouter, expandTranslations, pathLocale, localizeCurrentRoute, Config} from './router';
   import {resolvedRoute, erroneousRoute, currentRoute} from './store';
   import type {RouteDefinition, Routes, RouterContext, ResolvedRouteStore, ErroneousRouteStore} from './types';
 
-  let {routes, fallback, children}: { routes: Routes, fallback: RouteDefinition, children: any } = $props()
+  let {routes: routeDefinitions, fallback, children, locale = $bindable(), defaultLocale}: { routes: Routes, fallback: RouteDefinition, children: any, locale?: string | null, defaultLocale?: string } = $props()
+
+  const routes = expandTranslations(routeDefinitions);
 
   const {
     resolveStore,
@@ -17,6 +19,16 @@
     errorStore: erroneousRoute,
     isRoot: true
   };
+
+  if (isRoot) {
+    Config.defaultLocale = defaultLocale;
+    const initialLocale = pathLocale(window.location.pathname, routes);
+    if (initialLocale) locale = initialLocale;
+  }
+
+  $effect(() => {
+    if (isRoot && locale) localizeCurrentRoute(locale);
+  });
 
   const unresolvedRoute = writable<ResolvedRouteStore | null>(null);
   const routeError = writable<ErroneousRouteStore>(null);
@@ -40,11 +52,17 @@
 
   $effect(() => {
     if ($resolvedComponent.component && !$resolvedComponent.loading && !$resolvedComponent.hasRemaining) {
+      const routeLocale = pathLocale($resolvedRoute.path);
       currentRoute.set({
         path: $resolvedRoute.path,
         params: $resolvedComponent.props?.route?.params || {},
-        parentPath: parentRoute || ''
+        parentPath: parentRoute || '',
+        locale: routeLocale
       });
+      if (isRoot && routeLocale && routeLocale !== untrack(() => locale)) {
+        locale = routeLocale;
+        Config.locale = routeLocale;
+      }
     }
   });
 

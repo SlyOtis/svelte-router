@@ -27,13 +27,20 @@ export type RouteGuard = () => Promise<string | null | undefined | { path: strin
 export type RouteProps = any | (() => any);
 
 /**
+ * Translated patterns of a route, keyed by locale
+ * Each pattern carries the same parameters as the route pattern it translates
+ */
+export type RouteTranslations = Record<string, string>;
+
+/**
  * Represents a named route with its associated component
  * @property name - The name of the route
  * @property component - The lazy-loaded component for this route
  * @property guard - Optional guard function for route protection
  * @property props - Optional additional props for the component
+ * @property translations - Optional translated patterns of the route, keyed by locale
  */
-export type RouteData = { name: string; component: RouteComponent, guard?: RouteGuard, props?: RouteProps };
+export type RouteData = { name: string; component: RouteComponent, guard?: RouteGuard, props?: RouteProps, translations?: RouteTranslations };
 
 /**
  * Extended RouteData for internal router implementation
@@ -142,6 +149,8 @@ export type CurrentRouteStore = {
   params: RouteParams;
   /** The parent route path */
   parentPath: string;
+  /** The locale of the current path, set when the path is a translated route */
+  locale?: string;
 };
 
 /**
