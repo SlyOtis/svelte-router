@@ -25,9 +25,6 @@ release bump='patch': build
     pnpm version {{bump}} --no-git-tag-version
     git add -A
     git commit -m "$(node -p "require('./package.json').version")"
-    just publish
-
-publish:
-    pnpm whoami >/dev/null 2>&1 || { echo "not signed in to the registry, run just login" >&2; exit 1; }
-    pnpm publish --access public
-    @echo "published {{version}}"
+    git tag "v$(node -p "require('./package.json').version")"
+    git push origin HEAD "v$(node -p "require('./package.json').version")"
+    @echo "tagged v$(node -p "require('./package.json').version"), the Publish workflow releases it"
